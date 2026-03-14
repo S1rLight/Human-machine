@@ -1,0 +1,282 @@
+@startuml
+skinparam sequence {
+    ArrowColor #4A90D9
+    ActorBorderColor #4A90D9
+    ActorBackgroundColor #E8F4FD
+    ParticipantBorderColor #4A90D9
+    ParticipantBackgroundColor #F5F9FC
+    NoteBackgroundColor #FFF9E6
+    NoteBorderColor #FFA500
+    LifeLineBackgroundColor #FFFFFF
+    LifeLineBorderColor #4A90D9
+}
+
+skinparam note {
+    BackgroundColor #FFF9E6
+    BorderColor #FFA500
+}
+
+title 🔵 БЛОК 1: Регистрация и авторизация - Диаграмма последовательности
+
+autonumber
+
+== UC-1: Регистрация клиента ==
+
+participant "Клиент" as Client #LightBlue
+participant "Frontend\n(Веб-интерфейс)" as Frontend #LightGreen
+participant "ClientService" as ClientService #LightYellow
+participant "EmailVerification" as EmailVerif #LightPink
+participant "EmailService" as Email #LightCoral
+participant "Database" as DB #LightGray
+
+Client -> Frontend : Нажимает "Регистрация"
+activate Frontend
+Frontend -> Frontend : Отображает форму регистрации
+deactivate Frontend
+
+Client -> Frontend : Вводит данные (email, компания, ИНН, пароль)
+activate Frontend
+Frontend -> Frontend : Валидация формата данных
+Frontend -> ClientService : register(data: dict)
+activate ClientService
+
+ClientService -> DB : check_email_exists(email)
+activate DB
+DB --> ClientService : exists: bool
+deactivate DB
+
+alt Email уже существует
+    ClientService --> Frontend : Error: "Email занят"
+    Frontend --> Client : Показывает ошибку
+else Email свободен
+    ClientService -> DB : check_inn_exists(inn)
+    activate DB
+    DB --> ClientService : exists: bool
+    deactivate DB
+    
+    alt ИНН уже существует
+        ClientService --> Frontend : Error: "ИНН занят"
+        Frontend --> Client : Показывает ошибку
+    else ИНН свободен
+        ClientService -> DB : create_client(data, status=PENDING_EMAIL)
+        DB --> ClientService : client_id: int
+        deactivate DB
+        
+        ClientService -> EmailVerif : generate_code(user_id)
+        activate EmailVerif
+        EmailVerif -> EmailVerif : generate_code() -> str
+        EmailVerif -> DB : save_verification_code()
+        activate DB
+        DB --> EmailVerif : saved
+        deactivate DB
+        EmailVerif --> ClientService : code: str
+        deactivate EmailVerif
+        
+        ClientService -> Email : send_email(to, subject, body)
+        activate Email
+        Email --> ClientService : sent: bool
+        deactivate Email
+        
+        ClientService --> Frontend : success: true
+        deactivate ClientService
+        
+        Frontend -> Frontend : Показывает страницу подтверждения
+        Frontend --> Client : "Введите код из email"
+    end
+end
+deactivate Frontend
+
+== UC-1: Подтверждение email ==
+
+Client -> Frontend : Вводит код подтверждения
+activate Frontend
+Frontend -> ClientService : confirm_email(user_id, code)
+activate ClientService
+
+ClientService -> EmailVerif : validate_code(user_id, code)
+activate EmailVerif
+EmailVerif -> DB : get_verification_code(user_id)
+activate DB
+DB --> EmailVerif : code_data: dict
+deactivate DB
+
+alt Код неверный или истек
+    EmailVerif --> ClientService : valid: false
+    ClientService --> Frontend : Error: "Неверный код"
+    Frontend --> Client : Показывает ошибку
+else Код верный
+    EmailVerif -> DB : mark_code_as_used()
+    activate DB
+    DB --> EmailVerif : updated
+    deactivate DB
+    EmailVerif --> ClientService : valid: true
+    deactivate EmailVerif
+    
+    ClientService -> DB : update_client_status(client_id, APPROVED)
+    activate DB
+    DB --> ClientService : updated
+    deactivate DB
+    
+    ClientService --> Frontend : success: true
+    deactivate ClientService
+    
+    Frontend -> Frontend : Автоматический вход
+    Frontend --> Client : Переход в Личный кабинет
+end
+deactivate Frontend
+
+== UC-2: Авторизация ==
+
+Client -> Frontend : Вводит email и пароль
+activate Frontend
+Frontend -> ClientService : login(email, password)
+activate ClientService
+
+ClientService -> DB : get_user_by_email(email)
+activate DB
+DB --> ClientService : user_data: dict
+deactivate DB
+
+alt Пользователь не найден
+    ClientService --> Frontend : Error: "Неверный email или пароль"
+    Frontend --> Client : Показывает ошибку
+else Пользователь найден
+    ClientService -> ClientService : verify_password(password, hash)
+    
+    alt Пароль неверный
+        ClientService --> Frontend : Error: "Неверный email или пароль"
+        Frontend --> Client : Показывает ошибку
+    else Пароль верный
+        ClientService -> DB : check_registration_status(client_id)
+        activate DB
+        DB --> ClientService : status: RegistrationStatus
+        deactivate DB
+        
+        alt Статус != APPROVED
+            ClientService --> Frontend : Error: "Аккаунт не подтвержден"
+            Frontend --> Client : Показывает причину
+        else Статус = APPROVED
+            ClientService -> ClientService : generate_jwt_token(user_id, role)
+            ClientService -> DB : save_session(token, expires_at)
+            activate DB
+            DB --> ClientService : session_id: int
+            deactivate DB
+            
+            ClientService --> Frontend : success: true, token: str, role: Role
+            deactivate ClientService
+            
+            Frontend -> Frontend : Сохраняет токен (localStorage)
+            Frontend --> Client : Переход в ЛК по роли
+        end
+    end
+end
+deactivate Frontend
+
+== UC-3: Сброс пароля ==
+
+Client -> Frontend : Нажимает "Забыли пароль?"
+activate Frontend
+Frontend -> Frontend : Отображает форму сброса
+deactivate Frontend
+
+Client -> Frontend : Вводит email
+activate Frontend
+Frontend -> ClientService : request_password_reset(email)
+activate ClientService
+
+ClientService -> DB : get_user_by_email(email)
+activate DB
+DB --> ClientService : user_data: dict
+deactivate DB
+
+alt Пользователь не найден
+    ClientService --> Frontend : success: true (без указания ошибки)
+    Frontend --> Client : "Инструкция отправлена на email"
+else Пользователь найден
+    ClientService -> PasswordResetToken : generate_token(user_id)
+    activate PasswordResetToken
+    PasswordResetToken -> PasswordResetToken : generate_token() -> str
+    PasswordResetToken -> DB : save_reset_token()
+    activate DB
+    DB --> PasswordResetToken : saved
+    deactivate DB
+    PasswordResetToken --> ClientService : token: str
+    deactivate PasswordResetToken
+    
+    ClientService -> Email : send_reset_email(to, token)
+    activate Email
+    Email --> ClientService : sent: bool
+    deactivate Email
+    
+    ClientService --> Frontend : success: true
+    deactivate ClientService
+    
+    Frontend --> Client : "Инструкция отправлена на email"
+end
+deactivate Frontend
+
+Client -> Frontend : Переходит по ссылке из письма
+activate Frontend
+Frontend -> ClientService : validate_reset_token(token)
+activate ClientService
+
+ClientService -> PasswordResetToken : validate_token(token)
+activate PasswordResetToken
+PasswordResetToken -> DB : get_token_data(token)
+activate DB
+DB --> PasswordResetToken : token_data: dict
+deactivate DB
+
+alt Токен недействителен или истек
+    PasswordResetToken --> ClientService : valid: false
+    ClientService --> Frontend : Error: "Ссылка недействительна"
+    Frontend --> Client : Показывает ошибку
+else Токен валиден
+    PasswordResetToken --> ClientService : valid: true
+    deactivate PasswordResetToken
+    
+    ClientService --> Frontend : success: true
+    deactivate ClientService
+    
+    Frontend -> Frontend : Отображает форму смены пароля
+    Frontend --> Client : "Введите новый пароль"
+end
+deactivate Frontend
+
+Client -> Frontend : Вводит новый пароль
+activate Frontend
+Frontend -> ClientService : reset_password(token, new_password)
+activate ClientService
+
+ClientService -> PasswordResetToken : validate_token(token)
+activate PasswordResetToken
+PasswordResetToken --> ClientService : valid: true
+deactivate PasswordResetToken
+
+ClientService -> ClientService : hash_password(new_password)
+ClientService -> DB : update_user_password(user_id, hash)
+activate DB
+DB --> ClientService : updated
+deactivate DB
+
+ClientService -> PasswordResetToken : mark_token_as_used(token)
+activate PasswordResetToken
+PasswordResetToken -> DB : update_token_status()
+activate DB
+DB --> PasswordResetToken : updated
+deactivate DB
+PasswordResetToken --> ClientService : done
+deactivate PasswordResetToken
+
+ClientService -> DB : invalidate_all_sessions(user_id)
+activate DB
+DB --> ClientService : done
+deactivate DB
+
+ClientService --> Frontend : success: true
+deactivate ClientService
+
+Frontend --> Client : "Пароль изменен. Войдите заново"
+deactivate Frontend
+
+@enduml

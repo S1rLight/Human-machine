@@ -1,0 +1,428 @@
+@startuml
+skinparam classAttributeIconSize 0
+skinparam class {
+    BackgroundColor White
+    BorderColor Black
+    ArrowColor Black
+    HeaderBackgroundColor #4A90D9
+    HeaderFontColor White
+}
+
+skinparam note {
+    BackgroundColor #FFF9E6
+    BorderColor #FFA500
+}
+
+' ============================================
+' БЛОК 1: РЕГИСТРАЦИЯ И АВТОРИЗАЦИЯ
+' ============================================
+
+abstract class User {
+    -id: int
+    -email: str
+    -password_hash: str
+    -first_name: str
+    -last_name: str
+    -role: Role
+    -is_active: bool
+    -created_at: datetime
+    -last_login_at: datetime
+    +login(email: str, password: str) -> bool
+    +logout() -> None
+    +change_password(old_pass: str, new_pass: str) -> bool
+}
+
+class Client {
+    -company_name: str
+    -inn: str
+    -ogrn: str
+    -contact_person: str
+    -phone: str
+    -registration_status: RegistrationStatus
+    -confirmed_at: datetime
+    +register(data: dict) -> None
+    +confirm_email(code: str) -> bool
+    +get_orders() -> list
+    +get_licenses() -> list
+}
+
+class Manager {
+    -employee_id: str
+    -department: str
+    +approve_client(client: Client) -> None
+    +reject_client(client: Client, reason: str) -> None
+    +confirm_payment(order: Order) -> None
+}
+
+class Admin {
+    -employee_id: str
+    +create_employee(data: dict, role: Role) -> User
+    +assign_role(user: User, role: Role) -> None
+    +set_permissions(role: Role, permissions: list) -> None
+    +manage_module_catalog() -> None
+}
+
+class TechSupport {
+    -employee_id: str
+    -level: SupportLevel
+    +get_ticket_queue() -> list
+    +update_ticket_status(ticket: SupportTicket, status: TicketStatus) -> None
+}
+
+enum Role {
+    CLIENT
+    MANAGER
+    ADMIN
+    TECH_SUPPORT_L1
+    TECH_SUPPORT_L2
+}
+
+enum RegistrationStatus {
+    PENDING_EMAIL_CONFIRMATION
+    PENDING_MANAGER_APPROVAL
+    APPROVED
+    REJECTED
+    DEACTIVATED
+}
+
+enum SupportLevel {
+    L1
+    L2
+}
+
+class EmailVerification {
+    -id: int
+    -user_id: int
+    -code: str
+    -expires_at: datetime
+    -is_used: bool
+    +generate_code() -> str
+    +validate_code(code: str) -> bool
+    +is_expired() -> bool
+}
+
+class PasswordResetToken {
+    -id: int
+    -user_id: int
+    -token: str
+    -expires_at: datetime
+    -is_used: bool
+    +generate_token() -> str
+    +validate_token(token: str) -> bool
+    +is_expired() -> bool
+}
+
+' ============================================
+' БЛОК 3: КАТАЛОГ МОДУЛЕЙ И ПОКУПКА
+' ============================================
+
+class Module {
+    -id: int
+    -code: str
+    -name: str
+    -description: str
+    -category: str
+    -license_type: LicenseType
+    -base_price: Decimal
+    -version: str
+    -status: ModuleStatus
+    -created_at: datetime
+    -updated_at: datetime
+    +get_dependencies() -> list
+    +check_compatibility(other_module: Module) -> bool
+    +get_price(config: LicenseConfiguration) -> Decimal
+}
+
+enum ModuleStatus {
+    ACTIVE
+    DRAFT
+    ARCHIVED
+    IN_DEVELOPMENT
+}
+
+enum LicenseType {
+    PERPETUAL_WITH_LIMIT
+    PERPETUAL_UNLIMITED
+    TIME_LIMITED
+}
+
+class ModuleDependency {
+    -id: int
+    -module_id: int
+    -depends_on_module_id: int
+    -is_required: bool
+    -min_version: str
+}
+
+class LicenseConfiguration {
+    -id: int
+    -module_id: int
+    -connection_limit: int
+    -duration_years: int
+    -price: Decimal
+    +calculate_price() -> Decimal
+}
+
+class Cart {
+    -id: int
+    -client_id: int
+    -created_at: datetime
+    -updated_at: datetime
+    +add_item(module: Module, config: LicenseConfiguration) -> None
+    +remove_item(item_id: int) -> None
+    +update_item_config(item_id: int, config: LicenseConfiguration) -> None
+    +validate_dependencies() -> bool
+    +calculate_total() -> Decimal
+    +checkout() -> Order
+    +clear() -> None
+}
+
+class CartItem {
+    -id: int
+    -cart_id: int
+    -module_id: int
+    -configuration: LicenseConfiguration
+    -quantity: int
+    +get_subtotal() -> Decimal
+}
+
+class Order {
+    -id: int
+    -order_number: str
+    -client_id: int
+    -total_amount: Decimal
+    -status: OrderStatus
+    -created_at: datetime
+    -updated_at: datetime
+    -manager_comment: str
+    -client_comment: str
+    +calculate_total() -> Decimal
+    +check_dependencies() -> bool
+    +update_status(status: OrderStatus) -> None
+    +generate_invoice() -> Invoice
+}
+
+enum OrderStatus {
+    DRAFT
+    PENDING_APPROVAL
+    APPROVED
+    PAYMENT_PENDING
+    PAID
+    FULFILLED
+    REJECTED
+    CANCELLED
+}
+
+class OrderItem {
+    -id: int
+    -order_id: int
+    -module_id: int
+    -license_type: LicenseType
+    -configuration: LicenseConfiguration
+    -quantity: int
+    -price: Decimal
+    +get_subtotal() -> Decimal
+}
+
+class Invoice {
+    -id: int
+    -invoice_number: str
+    -order_id: int
+    -amount: Decimal
+    -issue_date: datetime
+    -due_date: datetime
+    -status: InvoiceStatus
+    -payment_url: str
+    +generate_pdf() -> bytes
+    +mark_as_paid() -> None
+}
+
+enum InvoiceStatus {
+    UNPAID
+    PAID
+    OVERDUE
+    CANCELLED
+}
+
+class License {
+    -id: int
+    -license_key: str
+    -module_id: int
+    -client_id: int
+    -order_id: int
+    -type: LicenseType
+    -connection_limit: int
+    -valid_from: datetime
+    -valid_until: datetime
+    -status: LicenseStatus
+    -current_connections: int
+    +is_active() -> bool
+    +can_connect() -> bool
+    +increment_connections() -> None
+    +decrement_connections() -> None
+}
+
+enum LicenseStatus {
+    ACTIVE
+    EXPIRED
+    SUSPENDED
+    REVOKED
+}
+
+class Distributive {
+    -id: int
+    -module_id: int
+    -version: str
+    -file_name: str
+    -file_size: int
+    -download_url: str
+    -checksum: str
+    -release_date: datetime
+    -is_active: bool
+    +generate_download_link(client: Client, expires_in: int) -> str
+}
+
+' ============================================
+' БЛОК 7: АДМИНИСТРИРОВАНИЕ СИСТЕМЫ
+' ============================================
+
+class Permission {
+    -id: int
+    -name: str
+    -resource: str
+    -action: str
+    -description: str
+}
+
+class RolePermission {
+    -id: int
+    -role_id: Role
+    -permission_id: int
+    -granted_at: datetime
+    -granted_by: int
+}
+
+class AuditLog {
+    -id: int
+    -user_id: int
+    -action: str
+    -entity_type: str
+    -entity_id: int
+    -old_values: dict
+    -new_values: dict
+    -timestamp: datetime
+    -ip_address: str
+    +log(action: str, entity: object) -> None
+}
+
+class ModuleCatalog {
+    -id: int
+    -modules: list
+    +add_module(module: Module) -> None
+    +update_module(module: Module) -> None
+    +archive_module(module_id: int) -> None
+    +validate_dependencies(module: Module) -> bool
+    +check_cyclic_dependencies() -> bool
+}
+
+' ============================================
+' ОТНОШЕНИЯ: НАСЛЕДОВАНИЕ
+' ============================================
+User <|-- Client
+User <|-- Manager
+User <|-- Admin
+User <|-- TechSupport
+
+' ============================================
+' ОТНОШЕНИЯ: КОМПОЗИЦИЯ (сильная связь)
+' ============================================
+Cart *-- CartItem : содержит
+Order *-- OrderItem : содержит
+Order *-- Invoice : генерирует
+
+' ============================================
+' ОТНОШЕНИЯ: АГРЕГАЦИЯ (слабая связь)
+' ============================================
+Client o-- Cart : имеет
+Client o-- Order : оформляет
+Client o-- License : владеет
+Module o-- ModuleDependency : имеет зависимости
+Module o-- Distributive : имеет дистрибутивы
+Module o-- LicenseConfiguration : имеет конфигурации
+
+' ============================================
+' ОТНОШЕНИЯ: АССОЦИАЦИЯ
+' ============================================
+Manager --> Client : подтверждает/отклоняет
+Manager --> Order : подтверждает оплату
+Admin --> User : создает сотрудников
+Admin --> ModuleCatalog : управляет каталогом
+Admin --> Permission : назначает права
+TechSupport --> SupportTicket : обрабатывает
+
+' ============================================
+' ОТНОШЕНИЯ: ЗАВИСИМОСТЬ
+' ============================================
+EmailVerification ..> Client : верифицирует email
+PasswordResetToken ..> User : сбрасывает пароль
+AuditLog ..> User : логирует действия
+RolePermission ..> Role : связывает роль с правами
+
+' ============================================
+' МУЛЬТИПЛИЦИТНОСТЬ
+' ============================================
+Client "1" -- "0..1" Cart : имеет
+Client "1" -- "0..*" Order : оформляет
+Client "1" -- "0..*" License : владеет
+Order "1" -- "1..*" OrderItem : содержит
+Cart "1" -- "0..*" CartItem : содержит
+Module "1" -- "0..*" ModuleDependency : имеет
+Module "1" -- "0..*" Distributive : имеет
+Module "1" -- "0..*" LicenseConfiguration : имеет
+Order "1" -- "0..*" License : активирует
+Admin "1" -- "0..*" User : создает
+Role "1" -- "0..*" Permission : имеет через RolePermission
+
+' ============================================
+' ПРИМЕЧАНИЯ ПО БЛОКАМ
+' ============================================
+note top of User
+  🔵 БЛОК 1
+  Регистрация и авторизация
+  • UC-1: Регистрация клиента
+  • UC-2: Авторизация
+  • UC-3: Сброс пароля
+end note
+
+note right of Order
+  🟢 БЛОК 3
+  Каталог модулей и покупка
+  • UC-7: Просмотр каталога
+  • UC-8: Формирование заказа
+  • UC-9: Оформление заказа
+  • UC-10: История заказов
+end note
+
+note left of Admin
+  🟠 БЛОК 7
+  Администрирование системы
+  • UC-20: Создание сотрудника
+  • UC-21: Управление ролями
+  • UC-22: Настройка модулей
+end note
+
+note bottom of Module
+  ⚠️ Важные проверки:
+  • Уникальность кода модуля
+  • Циклические зависимости
+  • Совместимость версий
+end note
+
+note right of License
+  🔑 Типы лицензий:
+  • PERPETUAL_WITH_LIMIT (10/50/100)
+  • PERPETUAL_UNLIMITED
+  • TIME_LIMITED (1/2/5 лет)
+end note
+
+@enduml

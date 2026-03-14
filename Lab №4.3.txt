@@ -1,0 +1,337 @@
+@startuml
+skinparam sequence {
+    ArrowColor #E67E22
+    ActorBorderColor #E67E22
+    ActorBackgroundColor #FDEBD0
+    ParticipantBorderColor #E67E22
+    ParticipantBackgroundColor #FEF5E7
+    NoteBackgroundColor #FFF9E6
+    NoteBorderColor #FFA500
+    LifeLineBackgroundColor #FFFFFF
+    LifeLineBorderColor #E67E22
+}
+
+skinparam note {
+    BackgroundColor #FFF9E6
+    BorderColor #FFA500
+}
+
+title 🟠 БЛОК 7: Администрирование системы - Диаграмма последовательности
+
+autonumber
+
+== UC-20: Создание учетной записи сотрудника ==
+
+participant "Администратор" as Admin #LightBlue
+participant "Frontend\n(Панель админа)" as Frontend #LightGreen
+participant "AdminService" as AdminService #LightYellow
+participant "EmailService" as Email #LightPink
+participant "Database" as DB #LightGray
+
+Admin -> Frontend : Нажимает "Добавить сотрудника"
+activate Frontend
+Frontend -> Frontend : Отображает форму создания
+Frontend --> Admin : Форма с полями
+deactivate Frontend
+
+Admin -> Frontend : Вводит данные (email, ФИО, роль)
+activate Frontend
+Frontend -> AdminService : create_employee(data: dict, role: Role)
+activate AdminService
+
+AdminService -> DB : check_email_exists(email)
+activate DB
+DB --> AdminService : exists: bool
+deactivate DB
+
+alt Email уже занят
+    AdminService --> Frontend : error: "Email занят"
+    Frontend --> Admin : Показывает ошибку
+else Email свободен
+    AdminService -> AdminService : generate_temporary_password()
+    AdminService -> AdminService : hash_password(password)
+    
+    AdminService -> DB : create_user(data, password_hash, role)
+    activate DB
+    DB --> AdminService : user_id: int
+    deactivate DB
+    
+    AdminService -> PermissionService : get_default_permissions(role)
+    activate PermissionService
+    PermissionService -> DB : get_permissions_by_role(role)
+    activate DB
+    DB --> PermissionService : permissions: list
+    deactivate DB
+    PermissionService --> AdminService : permissions
+    deactivate PermissionService
+    
+    AdminService -> DB : assign_role_permissions(user_id, permissions)
+    activate DB
+    DB --> AdminService : assigned
+    deactivate DB
+    
+    AdminService -> Email : send_welcome_email(email, password, login_url)
+    activate Email
+    Email --> AdminService : sent: bool
+    deactivate Email
+    
+    alt Email не отправлен
+        AdminService --> Frontend : warning: "Письмо не отправлено"
+        Frontend --> Admin : Предлагает скопировать данные
+    else Email отправлен
+        AdminService --> Frontend : success: true, user_id: int
+        deactivate AdminService
+        
+        Frontend -> Frontend : Обновляет список сотрудников
+        Frontend --> Admin : "Сотрудник добавлен"
+    end
+end
+deactivate Frontend
+
+== UC-21: Управление ролями и правами ==
+
+Admin -> Frontend : Переходит в "Роли и права"
+activate Frontend
+Frontend -> PermissionService : get_all_roles_with_permissions()
+activate PermissionService
+
+PermissionService -> DB : get_all_roles()
+activate DB
+DB --> PermissionService : roles: list[Role]
+deactivate DB
+
+PermissionService -> DB : get_permissions_by_role(role)
+activate DB
+DB --> PermissionService : permissions: list[Permission]
+deactivate DB
+
+PermissionService --> Frontend : roles_with_permissions: dict
+deactivate PermissionService
+
+Frontend -> Frontend : Отображает дерево прав
+Frontend --> Admin : Список ролей с чекбоксами
+deactivate Frontend
+
+Admin -> Frontend : Изменяет права (чекбоксы)
+activate Frontend
+Frontend -> Frontend : Подсвечивает изменения
+deactivate Frontend
+
+Admin -> Frontend : Нажимает "Предпросмотр"
+activate Frontend
+Frontend -> PermissionService : get_affected_users(role, changed_permissions)
+activate PermissionService
+
+PermissionService -> DB : get_users_by_role(role)
+activate DB
+DB --> PermissionService : users: list[User]
+deactivate DB
+
+PermissionService --> Frontend : affected_users: list
+deactivate PermissionService
+
+Frontend --> Admin : "Изменения затронут N сотрудников"
+deactivate Frontend
+
+Admin -> Frontend : Нажимает "Сохранить"
+activate Frontend
+Frontend -> PermissionService : update_role_permissions(role, permissions)
+activate PermissionService
+
+PermissionService -> PermissionService : validate_no_conflicts()
+PermissionService -> DB : update_role_permissions(role, permissions)
+activate DB
+DB --> PermissionService : updated
+deactivate DB
+
+PermissionService -> AuditLog : log_action(admin_id, "UPDATE_ROLE_PERMISSIONS", role, old, new)
+activate AuditLog
+AuditLog -> DB : insert_audit_log(data)
+activate DB
+DB --> AuditLog : logged
+deactivate DB
+AuditLog --> PermissionService : done
+deactivate AuditLog
+
+PermissionService -> SessionService : invalidate_sessions_for_role(role)
+activate SessionService
+SessionService -> DB : mark_sessions_for_refresh(role)
+activate DB
+DB --> SessionService : done
+deactivate DB
+SessionService --> PermissionService : done
+deactivate SessionService
+
+PermissionService --> Frontend : success: true
+deactivate PermissionService
+
+Frontend --> Admin : "Права обновлены"
+deactivate Frontend
+
+== UC-22: Настройка модулей каталога ==
+
+Admin -> Frontend : Переходит в "Каталог модулей"
+activate Frontend
+Frontend -> ModuleService : get_all_modules()
+activate ModuleService
+
+ModuleService -> DB : get_all_modules()
+activate DB
+DB --> ModuleService : modules: list[Module]
+deactivate DB
+
+ModuleService --> Frontend : modules: list
+deactivate ModuleService
+
+Frontend -> Frontend : Отображает таблицу модулей
+Frontend --> Admin : Список модулей
+deactivate Frontend
+
+== UC-22: Добавление нового модуля ==
+
+Admin -> Frontend : Нажимает "Добавить модуль"
+activate Frontend
+Frontend -> Frontend : Отображает форму модуля
+Frontend --> Admin : Форма с вкладками
+deactivate Frontend
+
+Admin -> Frontend : Заполняет основные данные
+activate Frontend
+Frontend -> ModuleService : validate_module_code(code)
+activate ModuleService
+
+ModuleService -> DB : check_module_code_exists(code)
+activate DB
+DB --> ModuleService : exists: bool
+deactivate DB
+
+alt Код существует
+    ModuleService --> Frontend : error: "Код занят"
+    Frontend --> Admin : Показывает ошибку
+else Код свободен
+    ModuleService --> Frontend : valid: true
+    deactivate ModuleService
+    
+    Admin -> Frontend : Выбирает зависимости
+    activate Frontend
+    Frontend -> ModuleService : get_all_modules_for_dependency()
+    activate ModuleService
+    ModuleService -> DB : get_active_modules()
+    activate DB
+    DB --> ModuleService : modules: list
+    deactivate DB
+    ModuleService --> Frontend : modules
+    deactivate ModuleService
+    Frontend --> Admin : Чекбоксы зависимостей
+    deactivate Frontend
+    
+    Admin -> Frontend : Сохраняет зависимости
+    activate Frontend
+    Frontend -> ModuleService : validate_no_cyclic_dependencies(module, dependencies)
+    activate ModuleService
+    
+    ModuleService -> ModuleService : build_dependency_graph()
+    ModuleService -> ModuleService : detect_cycles()
+    
+    alt Обнаружен цикл
+        ModuleService --> Frontend : error: "Циклическая зависимость"
+        Frontend --> Admin : Показывает конфликтующие модули
+    else Циклов нет
+        ModuleService --> Frontend : valid: true
+        deactivate ModuleService
+        
+        Admin -> Frontend : Выбирает тип лицензии и цены
+        activate Frontend
+        Frontend -> Frontend : Отображает калькулятор цен
+        Frontend --> Admin : Матрица цен
+        deactivate Frontend
+        
+        Admin -> Frontend : Нажимает "Сохранить модуль"
+        activate Frontend
+        Frontend -> ModuleService : create_module(module_data)
+        activate ModuleService
+        
+        ModuleService -> DB : insert_module(module_data)
+        activate DB
+        DB --> ModuleService : module_id: int
+        deactivate DB
+        
+        ModuleService -> DB : insert_module_dependencies(module_id, dependencies)
+        activate DB
+        DB --> ModuleService : inserted
+        deactivate DB
+        
+        ModuleService -> DB : insert_license_configs(module_id, configs)
+        activate DB
+        DB --> ModuleService : inserted
+        deactivate DB
+        
+        ModuleService -> AuditLog : log_action(admin_id, "CREATE_MODULE", module_id, module_data)
+        activate AuditLog
+        AuditLog -> DB : insert_audit_log(data)
+        activate DB
+        DB --> AuditLog : logged
+        deactivate DB
+        AuditLog --> ModuleService : done
+        deactivate AuditLog
+        
+        ModuleService --> Frontend : success: true, module_id: int
+        deactivate ModuleService
+        
+        Frontend -> Frontend : Обновляет каталог
+        Frontend --> Admin : "Модуль сохранен"
+    end
+end
+deactivate Frontend
+
+== UC-22: Архивация модуля ==
+
+Admin -> Frontend : Нажимает "Архивировать" у модуля
+activate Frontend
+Frontend -> ModuleService : archive_module(module_id)
+activate ModuleService
+
+ModuleService -> LicenseService : check_active_licenses(module_id)
+activate LicenseService
+LicenseService -> DB : count_active_licenses(module_id)
+activate DB
+DB --> LicenseService : count: int
+deactivate DB
+LicenseService --> ModuleService : active_count: int
+deactivate LicenseService
+
+alt Есть активные лицензии
+    ModuleService --> Frontend : warning: "Есть N активных лицензий"
+    Frontend --> Admin : Предлагает "Скрыть" вместо удаления
+else Нет активных лицензий
+    ModuleService --> Frontend : can_archive: true
+end
+deactivate ModuleService
+
+Admin -> Frontend : Подтверждает архивацию
+activate Frontend
+Frontend -> ModuleService : confirm_archive(module_id)
+activate ModuleService
+
+ModuleService -> DB : update_module_status(module_id, ARCHIVED)
+activate DB
+DB --> ModuleService : updated
+deactivate DB
+
+ModuleService -> AuditLog : log_action(admin_id, "ARCHIVE_MODULE", module_id)
+activate AuditLog
+AuditLog -> DB : insert_audit_log(data)
+activate DB
+DB --> AuditLog : logged
+deactivate DB
+AuditLog --> ModuleService : done
+deactivate AuditLog
+
+ModuleService --> Frontend : success: true
+deactivate ModuleService
+
+Frontend -> Frontend : Обновляет список модулей
+Frontend --> Admin : "Модуль архивирован"
+deactivate Frontend
+
+@enduml

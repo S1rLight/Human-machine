@@ -1,0 +1,319 @@
+@startuml
+skinparam sequence {
+    ArrowColor #27AE60
+    ActorBorderColor #27AE60
+    ActorBackgroundColor #E8F8F0
+    ParticipantBorderColor #27AE60
+    ParticipantBackgroundColor #F5FCF8
+    NoteBackgroundColor #FFF9E6
+    NoteBorderColor #FFA500
+    LifeLineBackgroundColor #FFFFFF
+    LifeLineBorderColor #27AE60
+}
+
+skinparam note {
+    BackgroundColor #FFF9E6
+    BorderColor #FFA500
+}
+
+title 🟢 БЛОК 3: Каталог модулей и покупка - Диаграмма последовательности
+
+autonumber
+
+== UC-7: Просмотр каталога модулей ==
+
+participant "Клиент" as Client #LightBlue
+participant "Frontend\n(Веб-интерфейс)" as Frontend #LightGreen
+participant "ModuleService" as ModuleService #LightYellow
+participant "LicenseService" as LicenseService #LightPink
+participant "Database" as DB #LightGray
+
+Client -> Frontend : Нажимает "Каталог модулей"
+activate Frontend
+Frontend -> ModuleService : get_module_catalog()
+activate ModuleService
+
+ModuleService -> DB : get_all_modules(status=ACTIVE)
+activate DB
+DB --> ModuleService : modules: list[Module]
+deactivate DB
+
+ModuleService -> ModuleService : enrich_with_dependencies()
+ModuleService -> DB : get_module_dependencies()
+activate DB
+DB --> ModuleService : dependencies: list
+deactivate DB
+
+ModuleService --> Frontend : catalog: list[ModuleDTO]
+deactivate ModuleService
+
+Frontend -> Frontend : Отображает карточки модулей
+Frontend --> Client : Список модулей с ценами
+deactivate Frontend
+
+== UC-7: Детальный просмотр модуля ==
+
+Client -> Frontend : Нажимает на модуль
+activate Frontend
+Frontend -> ModuleService : get_module_details(module_id)
+activate ModuleService
+
+ModuleService -> DB : get_module_by_id(module_id)
+activate DB
+DB --> ModuleService : module: Module
+deactivate DB
+
+ModuleService -> DB : get_dependencies(module_id)
+activate DB
+DB --> ModuleService : dependencies: list[Module]
+deactivate DB
+
+ModuleService -> DB : get_distributives(module_id)
+activate DB
+DB --> ModuleService : distributives: list
+deactivate DB
+
+ModuleService --> Frontend : module_details: ModuleDetailDTO
+deactivate ModuleService
+
+Frontend -> Frontend : Отображает модальное окно
+Frontend --> Client : Детали модуля + зависимости
+deactivate Frontend
+
+== UC-8: Добавление модуля в корзину ==
+
+Client -> Frontend : Нажимает "Добавить в заказ"
+activate Frontend
+Frontend -> ModuleService : get_module_configurations(module_id)
+activate ModuleService
+
+ModuleService -> DB : get_license_configs(module_id)
+activate DB
+DB --> ModuleService : configs: list[LicenseConfiguration]
+deactivate DB
+
+ModuleService --> Frontend : configs: list
+deactivate ModuleService
+
+Frontend -> Frontend : Отображает выбор конфигурации
+Frontend --> Client : Выбор тарифа/срока
+deactivate Frontend
+
+Client -> Frontend : Выбирает конфигурацию и подтверждает
+activate Frontend
+Frontend -> CartService : add_item(client_id, module_id, config)
+activate CartService
+
+CartService -> DB : get_cart(client_id)
+activate DB
+alt Корзина не существует
+    DB --> CartService : null
+    CartService -> DB : create_cart(client_id)
+    DB --> CartService : cart_id: int
+else Корзина существует
+    DB --> CartService : cart: Cart
+end
+deactivate DB
+
+CartService -> ModuleService : validate_dependencies(module_id, cart_items)
+activate ModuleService
+ModuleService -> DB : get_dependencies(module_id)
+activate DB
+DB --> ModuleService : dependencies: list
+deactivate DB
+
+alt Зависимости не выполнены
+    ModuleService -> ModuleService : find_missing_dependencies()
+    ModuleService --> CartService : missing: list[Module]
+    CartService -> CartService : auto_add_missing_modules()
+    
+    CartService -> DB : add_cart_items(missing_modules)
+    activate DB
+    DB --> CartService : added
+    deactivate DB
+    
+    CartService --> Frontend : warning: "Добавлены зависимые модули"
+else Зависимости выполнены
+    ModuleService --> CartService : valid: true
+    deactivate ModuleService
+    
+    CartService -> DB : add_cart_item(module_id, config)
+    activate DB
+    DB --> CartService : item_id: int
+    deactivate DB
+    
+    CartService --> Frontend : success: true
+end
+deactivate CartService
+
+Frontend --> Client : "Модуль добавлен в заказ"
+deactivate Frontend
+
+== UC-8: Проверка корзины ==
+
+Client -> Frontend : Переходит в "Мой заказ"
+activate Frontend
+Frontend -> CartService : get_cart(client_id)
+activate CartService
+
+CartService -> DB : get_cart_with_items(client_id)
+activate DB
+DB --> CartService : cart: CartDTO
+deactivate DB
+
+CartService -> CartService : calculate_total()
+CartService -> ModuleService : validate_all_dependencies()
+activate ModuleService
+ModuleService -> ModuleService : check_cyclic_dependencies()
+ModuleService --> CartService : valid: bool
+deactivate ModuleService
+
+CartService --> Frontend : cart_data: CartDTO
+deactivate CartService
+
+Frontend -> Frontend : Отображает корзину с итоговой суммой
+Frontend --> Client : Список модулей + цена
+deactivate Frontend
+
+== UC-9: Оформление заказа ==
+
+Client -> Frontend : Нажимает "Оформить заказ"
+activate Frontend
+Frontend -> CartService : validate_cart(client_id)
+activate CartService
+
+CartService -> DB : get_cart_items(client_id)
+activate DB
+DB --> CartService : items: list[CartItem]
+deactivate DB
+
+alt Корзина пуста
+    CartService --> Frontend : error: "Корзина пуста"
+    Frontend --> Client : "Добавьте модули"
+else Корзина не пуста
+    CartService -> CartService : check_all_configs_selected()
+    
+    alt Конфигурации не выбраны
+        CartService --> Frontend : error: "Выберите конфигурацию"
+        Frontend --> Client : Подсвечивает поля
+    else Всё заполнено
+        CartService -> ModuleService : validate_dependencies()
+        activate ModuleService
+        ModuleService --> CartService : valid: true
+        deactivate ModuleService
+        
+        CartService -> OrderService : create_order(client_id, cart_items)
+        activate OrderService
+        
+        OrderService -> DB : create_order(client_id, total)
+        activate DB
+        DB --> OrderService : order_id: int
+        deactivate DB
+        
+        OrderService -> DB : create_order_items(order_id, items)
+        activate DB
+        DB --> OrderService : created
+        deactivate DB
+        
+        OrderService -> DB : update_order_status(order_id, PENDING_APPROVAL)
+        activate DB
+        DB --> OrderService : updated
+        deactivate DB
+        
+        OrderService -> NotificationService : notify_manager(order_id)
+        activate NotificationService
+        NotificationService -> Email : send_email(manager, "Новый заказ")
+        activate Email
+        Email --> NotificationService : sent
+        deactivate Email
+        NotificationService --> OrderService : notified
+        deactivate NotificationService
+        
+        OrderService -> DB : clear_cart(client_id)
+        activate DB
+        DB --> OrderService : cleared
+        deactivate DB
+        
+        OrderService --> CartService : order: OrderDTO
+        deactivate OrderService
+        
+        CartService --> Frontend : success: true, order_number: str
+        deactivate CartService
+        
+        Frontend -> Frontend : Показывает подтверждение
+        Frontend --> Client : "Заказ #ORD-2026-XXX отправлен"
+    end
+end
+deactivate Frontend
+
+== UC-10: История заказов ==
+
+Client -> Frontend : Нажимает "История заказов"
+activate Frontend
+Frontend -> OrderService : get_client_orders(client_id)
+activate OrderService
+
+OrderService -> DB : get_orders_by_client(client_id)
+activate DB
+DB --> OrderService : orders: list[Order]
+deactivate DB
+
+OrderService -> DB : get_order_items(orders)
+activate DB
+DB --> OrderService : items: list[OrderItem]
+deactivate DB
+
+OrderService -> DB : get_invoices(orders)
+activate DB
+DB --> OrderService : invoices: list[Invoice]
+deactivate DB
+
+OrderService --> Frontend : orders: list[OrderDTO]
+deactivate OrderService
+
+Frontend -> Frontend : Отображает таблицу заказов
+Frontend --> Client : Список заказов со статусами
+deactivate Frontend
+
+== UC-10: Скачивание дистрибутива ==
+
+Client -> Frontend : Нажимает "Скачать" у оплаченного заказа
+activate Frontend
+Frontend -> OrderService : get_order_details(order_id)
+activate OrderService
+
+OrderService -> DB : get_order_status(order_id)
+activate DB
+DB --> OrderService : status: OrderStatus
+deactivate DB
+
+alt Статус != PAID/FULFILLED
+    OrderService --> Frontend : error: "Заказ не оплачен"
+    Frontend --> Client : "Оплатите заказ сначала"
+else Статус = PAID/FULFILLED
+    OrderService -> LicenseService : get_licenses_by_order(order_id)
+    activate LicenseService
+    LicenseService -> DB : get_licenses(order_id)
+    activate DB
+    DB --> LicenseService : licenses: list[License]
+    deactivate DB
+    LicenseService --> OrderService : licenses
+    deactivate LicenseService
+    
+    OrderService -> DistributiveService : get_distributives(licenses)
+    activate DistributiveService
+    DistributiveService -> DB : get_active_distributives(module_ids)
+    activate DB
+    DB --> DistributiveService : distributives: list
+    deactivate DB
+    DistributiveService --> OrderService : download_links: list
+    deactivate DistributiveService
+    
+    OrderService --> Frontend : download_links: list
+    deactivate OrderService
+    
+    Frontend --> Client : Ссылки на скачивание
+end
+deactivate Frontend
+
+@enduml
